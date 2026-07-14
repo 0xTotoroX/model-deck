@@ -1,0 +1,41 @@
+{
+  "status": "blocked",
+  "appVersion": "26.707.61608",
+  "url": "app://-/index.html",
+  "triggerCandidateCount": 1,
+  "catalogSource": "unknown",
+  "reasoningGraphReadWithoutMutation": false,
+  "fastCapabilitySource": "unknown",
+  "fastGraphReadWithoutMutation": false,
+  "selectionProofAvailable": false,
+  "selectionMutated": null,
+  "selectionSummary": {
+    "algorithm": "sha256",
+    "before": null,
+    "after": null,
+    "beforeHash": null,
+    "afterHash": null,
+    "beforeMissing": [
+      "main-menu"
+    ],
+    "afterMissing": [
+      "main-menu"
+    ]
+  },
+  "capturedAt": "2026-07-13T08:25:46.522Z",
+  "diagnostics": {
+    "modelChoiceCount": 6,
+    "modelLabelCount": 6,
+    "combinedPairCount": 0,
+    "combinedModelCoverage": 0,
+    "perModelFastEvidenceCount": 0,
+    "sliderExposed": true,
+    "globalFastContract": false
+  },
+  "captureFailures": [],
+  "blockedReasons": [
+    "complete reasoning graph is not exposed without changing the official selection",
+    "per-model Fast support is not exposed without changing the official selection",
+    "the official model, reasoning, speed, and Fast selection could not be read completely"
+  ]
+}
