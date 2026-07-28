@@ -34,7 +34,7 @@ test("first execution exposes the versioned lifecycle API", async () => {
 
   await executeEntry();
 
-  assert.equal(window[API_KEY]?.version, "0.1.0");
+  assert.equal(window[API_KEY]?.version, "0.3.9");
   assert.equal(typeof window[API_KEY]?.destroy, "function");
 });
 
