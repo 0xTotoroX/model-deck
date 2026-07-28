@@ -11,6 +11,7 @@ let execution = 0;
 
 function installDom() {
   dom = new JSDOM("", { url: "https://chatgpt.com/" });
+  dom.window.structuredClone = globalThis.structuredClone;
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
   return dom.window;
@@ -303,6 +304,13 @@ const legacyOfficialModels = [
   serviceTiers: [{ id: fast ? "priority" : "standard", name: fast ? "Fast" : "Standard" }],
 }));
 
+const customOfficialModel = {
+  ...legacyOfficialModels[0],
+  model: "grok-4.5",
+  displayName: "团队自定义 Grok 4.5 长名称",
+  serviceTiers: undefined,
+};
+
 const autoReviewOfficialModel = {
   ...legacyOfficialModels[2],
   model: "codex-auto-review",
@@ -348,12 +356,17 @@ test("captures only the correlated official model/list response", async () => {
       displayName: "Custom",
       supportedReasoningEfforts: [{ reasoningEffort: "future", description: "Future" }],
     },
+    {
+      model: "custom-standard-only",
+      displayName: "Custom Standard Only",
+      supportedReasoningEfforts: [{ reasoningEffort: "low", description: "Low" }],
+    },
   ]);
 
   const state = windowRef[API_KEY].getState();
   assert.equal(state.capability.status, "ready");
   assert.equal(state.capability.generation, 1);
-  assert.equal(state.modelCount, 1);
+  assert.equal(state.modelCount, 3);
 });
 
 test("excludes Codex Auto Review from the capability snapshot", async () => {
@@ -400,7 +413,7 @@ test("keeps the panel usable when the current official model is Auto Review", as
   assert.equal(windowRef.document.querySelector(".qmp-add").disabled, true);
 });
 
-test("keeps 5.5 and below behind one disclosure control", async () => {
+test("defaults to the three 5.6 models in the user pinned section", async () => {
   const windowRef = installDom();
   installOfficialMenuHarness(windowRef, { modelItems: allVisibleModelLabels });
   const stored = JSON.stringify({ schemaVersion: 1, revision: 0, nextSequence: 1, presets: [] });
@@ -416,25 +429,109 @@ test("keeps 5.5 and below behind one disclosure control", async () => {
   windowRef[API_KEY].open();
   await windowRef[API_KEY].resync();
 
-  const labels = () => [...windowRef.document.querySelectorAll(".qmp-model")].map(
+  const labels = (selector) => [...windowRef.document.querySelectorAll(selector)].map(
     (element) => element.textContent.trim(),
   );
-  const disclosure = windowRef.document.querySelector(".qmp-legacy-toggle");
-  assert.deepEqual(labels(), ["5.6 Sol", "5.6 Terra", "5.6 Luna"]);
-  assert.equal(disclosure.textContent.trim(), "5.5 及以下");
+  const disclosure = windowRef.document.querySelector(".qmp-other-toggle");
+  const pinnedRegion = windowRef.document.querySelector(".qmp-pinned-models");
+  assert.equal(windowRef.document.querySelector(".qmp-pinned-label"), null);
+  assert.equal(pinnedRegion.getAttribute("role"), "group");
+  assert.equal(pinnedRegion.getAttribute("aria-label"), "用户置顶");
+  assert.deepEqual(labels(".qmp-pinned-models .qmp-model-name"), ["5.6 Sol", "5.6 Terra", "5.6 Luna"]);
+  const firstPinnedRow = pinnedRegion.querySelector(".qmp-model");
+  assert.equal(firstPinnedRow.firstElementChild.classList.contains("qmp-pin"), true);
+  assert.equal(firstPinnedRow.lastElementChild.classList.contains("qmp-model-name"), true);
+  assert.deepEqual(labels(".qmp-other-models .qmp-model-name"), []);
+  assert.equal(disclosure.textContent.trim(), "其他模型");
   assert.equal(disclosure.getAttribute("aria-expanded"), "false");
+  assert.deepEqual(windowRef[API_KEY].getState().pinnedModelKeys, [
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+  ]);
 
   disclosure.click();
-  assert.deepEqual(labels(), ["5.6 Sol", "5.6 Terra", "5.6 Luna", "5.5", "5.4", "5.4 Mini"]);
-  assert.equal(windowRef.document.querySelector(".qmp-legacy-toggle").getAttribute("aria-expanded"), "true");
+  assert.deepEqual(labels(".qmp-other-models .qmp-model-name"), ["5.5", "5.4", "5.4 Mini"]);
+  assert.equal(windowRef.document.querySelector(".qmp-other-toggle").getAttribute("aria-expanded"), "true");
 
-  windowRef.document.querySelector(".qmp-legacy-toggle").click();
-  assert.deepEqual(labels(), ["5.6 Sol", "5.6 Terra", "5.6 Luna"]);
-  assert.equal(windowRef.document.querySelector(".qmp-legacy-toggle").getAttribute("aria-expanded"), "false");
+  windowRef.document.querySelector(".qmp-other-toggle").click();
+  assert.deepEqual(labels(".qmp-other-models .qmp-model-name"), []);
+  assert.equal(windowRef.document.querySelector(".qmp-other-toggle").getAttribute("aria-expanded"), "false");
   assert.equal(windowRef.localStorage.getItem("codexpp.quickModelPresets.v1"), stored);
 });
 
-test("automatically reveals a selected legacy model", async () => {
+test("an explicitly empty pinned set keeps every model reachable", async () => {
+  const windowRef = installDom();
+  installOfficialMenuHarness(windowRef, { modelItems: allVisibleModelLabels });
+  windowRef.localStorage.setItem("codexpp.quickModelPresets.v1", JSON.stringify({
+    schemaVersion: 2,
+    revision: 1,
+    nextSequence: 1,
+    pinnedModelKeys: [],
+    modelColumnWidth: 112,
+    presets: [],
+  }));
+  await executeEntry();
+  sendModelList(windowRef, "models-1", [
+    expandedOfficialModel,
+    terraOfficialModel,
+    lunaOfficialModel,
+    ...legacyOfficialModels,
+  ]);
+
+  windowRef[API_KEY].open();
+  await windowRef[API_KEY].resync();
+
+  const disclosure = windowRef.document.querySelector(".qmp-other-toggle");
+  assert.deepEqual(windowRef[API_KEY].getState().pinnedModelKeys, []);
+  assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+  assert.equal(disclosure.disabled, true);
+  assert.equal(windowRef.document.querySelectorAll(".qmp-other-models .qmp-model").length, 6);
+});
+
+test("one-click pin persists a custom model and unpinning keeps it visible below", async () => {
+  const windowRef = installDom();
+  installOfficialMenuHarness(windowRef, {
+    modelItems: ["5.6 Sol", "5.6 Terra", "5.6 Luna", "团队自定义 Grok 4.5 长名称"],
+  });
+  await executeEntry();
+  sendModelList(windowRef, "models-1", [
+    expandedOfficialModel,
+    terraOfficialModel,
+    lunaOfficialModel,
+    customOfficialModel,
+  ]);
+
+  windowRef[API_KEY].open();
+  await windowRef[API_KEY].resync();
+  windowRef.document.querySelector(".qmp-other-toggle").click();
+
+  let customRow = windowRef.document.querySelector('.qmp-model[data-model-key="grok-4.5"]');
+  let pin = customRow.querySelector(".qmp-pin");
+  assert.equal(pin.getAttribute("aria-label"), "一键置顶 团队自定义 Grok 4.5 长名称");
+  pin.click();
+
+  customRow = windowRef.document.querySelector('.qmp-pinned-models .qmp-model[data-model-key="grok-4.5"]');
+  assert.notEqual(customRow, null);
+  assert.equal(customRow.querySelector(".qmp-pin").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(
+    JSON.parse(windowRef.localStorage.getItem("codexpp.quickModelPresets.v1")).pinnedModelKeys,
+    ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "grok-4.5"],
+  );
+
+  customRow.querySelector(".qmp-pin").click();
+
+  customRow = windowRef.document.querySelector('.qmp-other-models .qmp-model[data-model-key="grok-4.5"]');
+  assert.notEqual(customRow, null);
+  assert.equal(windowRef.document.querySelector(".qmp-other-toggle").getAttribute("aria-expanded"), "true");
+  assert.equal(customRow.querySelector(".qmp-pin").getAttribute("aria-label"), "一键置顶 团队自定义 Grok 4.5 长名称");
+  assert.deepEqual(
+    JSON.parse(windowRef.localStorage.getItem("codexpp.quickModelPresets.v1")).pinnedModelKeys,
+    ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"],
+  );
+});
+
+test("automatically reveals a selected unpinned model", async () => {
   const windowRef = installDom();
   installOfficialMenuHarness(windowRef, {
     modelText: "5.5",
@@ -452,11 +549,11 @@ test("automatically reveals a selected legacy model", async () => {
   const snapshot = await windowRef[API_KEY].resync();
 
   assert.equal(snapshot.current.modelKey, "gpt-5.5");
-  assert.equal(windowRef.document.querySelector(".qmp-legacy-toggle").getAttribute("aria-expanded"), "true");
+  assert.equal(windowRef.document.querySelector(".qmp-other-toggle").getAttribute("aria-expanded"), "true");
   assert.equal(windowRef.document.querySelector('.qmp-cell[data-model="gpt-5.5"]') !== null, true);
 
-  windowRef.document.querySelector(".qmp-legacy-toggle").click();
-  assert.equal(windowRef.document.querySelector(".qmp-legacy-toggle").getAttribute("aria-expanded"), "false");
+  windowRef.document.querySelector(".qmp-other-toggle").click();
+  assert.equal(windowRef.document.querySelector(".qmp-other-toggle").getAttribute("aria-expanded"), "false");
   assert.equal(windowRef.document.querySelector('.qmp-cell[data-model="gpt-5.5"]'), null);
 });
 
@@ -650,6 +747,43 @@ test("runtime binds every top-scoring model trigger and follows the hovered comp
   assert.equal(windowRef[API_KEY].getState().snapshot.current.modelKey, "gpt-5.6-sol");
   assert.equal(first.events.get(first.trigger).length > 0, true);
   assert.equal(windowRef.document.querySelectorAll('[role="menu"]').length, 0);
+});
+
+test("resync adopts the focused composer when split view has no hover binding", async () => {
+  const windowRef = installDom();
+  const first = installOfficialMenuHarness(windowRef, {
+    modelText: "5.6 Sol",
+    modelItems: ["5.6 Sol", "5.6 Terra"],
+    reasoningText: "Reasoning Low",
+    selectedReasoningKey: "low",
+  });
+  const second = installOfficialMenuHarness(windowRef, {
+    modelText: "5.6 Terra",
+    modelItems: ["5.6 Sol", "5.6 Terra"],
+    reasoningText: "Reasoning Medium",
+    selectedReasoningKey: "medium",
+  });
+  const composerInput = windowRef.document.createElement("textarea");
+  second.trigger.parentElement.append(composerInput);
+
+  await executeEntry();
+  sendModelList(windowRef, "models-1", [
+    officialModel,
+    {
+      ...terraOfficialModel,
+      supportedReasoningEfforts: ["low", "medium"].map((reasoningEffort) => ({ reasoningEffort })),
+    },
+  ]);
+  await new Promise((resolve) => windowRef.setTimeout(resolve, 50));
+  composerInput.focus();
+
+  const snapshot = await windowRef[API_KEY].resync();
+
+  assert.equal(snapshot.status, "ready", snapshot.message);
+  assert.equal(snapshot.current.modelKey, "gpt-5.6-terra");
+  assert.equal(second.events.get(second.trigger).length > 0, true);
+  assert.equal(first.events.get(first.trigger).length, 0);
+  assert.equal(windowRef[API_KEY].getState().snapshot.current.modelKey, "gpt-5.6-terra");
 });
 
 test("runtime rejects a tied model-trigger group inside one composer", async () => {
@@ -921,6 +1055,35 @@ test("runtime uses model/list reasoning levels even when the UI menu exposes few
   );
 });
 
+test("Grok 4.5 exposes only verified reasoning levels while preserving an unsupported current level", async () => {
+  const windowRef = installDom();
+  installOfficialMenuHarness(windowRef, {
+    modelText: "团队自定义 Grok 4.5 长名称",
+    modelItems: ["5.6 Sol", "团队自定义 Grok 4.5 长名称"],
+    reasoningText: "Reasoning Extra high",
+    selectedReasoningKey: "xhigh",
+  });
+  await executeEntry();
+  sendModelList(windowRef, "models-1", [expandedOfficialModel, customOfficialModel]);
+
+  windowRef[API_KEY].open();
+  const snapshot = await windowRef[API_KEY].resync();
+
+  const grok = snapshot.models.find((model) => model.key === "grok-4.5");
+  const unsupportedCurrent = windowRef.document.querySelector(
+    '.qmp-cell[data-model="grok-4.5"][data-reasoning="xhigh"]',
+  );
+  assert.equal(snapshot.status, "ready", snapshot.message);
+  assert.equal(snapshot.current.modelKey, "grok-4.5");
+  assert.equal(snapshot.current.reasoningKey, "xhigh");
+  assert.equal(snapshot.current.reasoningSupported, false);
+  assert.deepEqual(grok.reasoningOptions.map((option) => option.key), ["low", "medium", "high"]);
+  assert.match(snapshot.message, /Grok 4\.5 仅支持 Low \/ Medium \/ High/);
+  assert.equal(unsupportedCurrent.disabled, true);
+  assert.equal(unsupportedCurrent.classList.contains("is-unsupported-current"), true);
+  assert.match(unsupportedCurrent.title, /Grok 4\.5 仅支持 Low \/ Medium \/ High/);
+});
+
 test("Fast does not disable Standard-compatible model cells", async () => {
   const windowRef = installDom();
   installOfficialMenuHarness(windowRef, {
@@ -940,7 +1103,7 @@ test("Fast does not disable Standard-compatible model cells", async () => {
 
   windowRef[API_KEY].open();
   await windowRef[API_KEY].resync();
-  windowRef.document.querySelector(".qmp-legacy-toggle").click();
+  windowRef.document.querySelector(".qmp-other-toggle").click();
   const cell = windowRef.document.querySelector(
     '.qmp-cell[data-model="gpt-5.4-mini"][data-reasoning="low"]',
   );
@@ -1098,8 +1261,12 @@ test("keyboard context menu moves focus and Escape restores the preset", async (
     bubbles: true,
     cancelable: true,
   }));
-  assert.equal(windowRef.document.querySelector("[data-codexpp-qmp-actions]"), null);
+  menu = windowRef.document.querySelector("[data-codexpp-qmp-actions]");
+  assert.equal(menu.dataset.state, "closed");
+  assert.equal(menu.getAttribute("aria-hidden"), "true");
   assert.equal(windowRef.document.activeElement, apply);
+  await new Promise((resolve) => windowRef.setTimeout(resolve, 130));
+  assert.equal(windowRef.document.querySelector("[data-codexpp-qmp-actions]"), null);
 
   apply.dispatchEvent(new windowRef.KeyboardEvent("keydown", {
     key: "F10",
@@ -1142,6 +1309,23 @@ test("preview and context menu are mutually exclusive and expose tooltip ARIA", 
   assert.equal(preview.getAttribute("role"), "tooltip");
   assert.equal(preview.textContent.includes("胜大超市"), true);
   assert.equal(apply.getAttribute("aria-describedby"), preview.id);
+
+  apply.dispatchEvent(new windowRef.PointerEvent("pointerout", {
+    bubbles: true,
+    relatedTarget: null,
+  }));
+  assert.equal(preview.dataset.state, "closed");
+  assert.equal(preview.getAttribute("aria-hidden"), "true");
+  assert.equal(apply.hasAttribute("aria-describedby"), false);
+  await new Promise((resolve) => windowRef.setTimeout(resolve, 130));
+  assert.equal(windowRef.document.querySelector("[data-codexpp-qmp-preview]"), null);
+
+  apply.dispatchEvent(new windowRef.PointerEvent("pointerover", {
+    bubbles: true,
+    relatedTarget: null,
+  }));
+  await new Promise((resolve) => windowRef.setTimeout(resolve, 140));
+  assert.notEqual(windowRef.document.querySelector("[data-codexpp-qmp-preview]"), null);
 
   apply.dispatchEvent(new windowRef.MouseEvent("contextmenu", {
     bubbles: true,
@@ -1785,7 +1969,7 @@ test("preset waits for the official Fast row before verifying the saved state", 
   assert.equal(state.message, "");
 });
 
-test("a legacy preset immediately expands and reveals its pending target", async () => {
+test("an unpinned preset immediately expands and reveals its pending target", async () => {
   const windowRef = installDom();
   installOfficialMenuHarness(windowRef, { modelItems: allVisibleModelLabels });
   windowRef.localStorage.setItem("codexpp.quickModelPresets.v1", JSON.stringify({
@@ -1811,11 +1995,11 @@ test("a legacy preset immediately expands and reveals its pending target", async
   ]);
   windowRef[API_KEY].open();
   await windowRef[API_KEY].resync();
-  assert.equal(windowRef.document.querySelector(".qmp-legacy-toggle").getAttribute("aria-expanded"), "false");
+  assert.equal(windowRef.document.querySelector(".qmp-other-toggle").getAttribute("aria-expanded"), "false");
 
   windowRef.document.querySelector(".qmp-preset-apply").click();
 
-  assert.equal(windowRef.document.querySelector(".qmp-legacy-toggle").getAttribute("aria-expanded"), "true");
+  assert.equal(windowRef.document.querySelector(".qmp-other-toggle").getAttribute("aria-expanded"), "true");
   assert.equal(
     windowRef.document.querySelector('.qmp-cell[data-model="gpt-5.4-mini"][data-reasoning="low"]').classList.contains("is-pending"),
     true,
@@ -1929,12 +2113,172 @@ test("ready panel uses compact density and distinct unavailable markers", async 
   await windowRef[API_KEY].resync();
 
   const root = windowRef.document.querySelector("[data-codexpp-qmp-root]");
+  const grid = root.querySelector(".qmp-grid");
   const css = windowRef.document.querySelector("#codexpp-qmp-style").textContent;
-  assert.equal(root.style.width, "560px");
-  assert.match(css, /grid-template-columns:104px/);
-  assert.match(css, /\.qmp-model\{height:40px/);
-  assert.match(css, /\.qmp-cell\{height:40px/);
-  assert.match(css, /\.qmp-cell:disabled>span\{[^}]*height:1px/);
+  assert.equal(root.style.width, "360px");
+  assert.equal(grid.style.getPropertyValue("--qmp-model-column"), "112px");
+  assert.equal(grid.style.getPropertyValue("--qmp-reasoning-column"), "68px");
+  assert.match(css, /\.qmp-model\{[^}]*height:42px/);
+  assert.match(css, /\.qmp-cell\{[^}]*height:42px/);
+  assert.match(css, /\.qmp-cell:disabled>span\{[^}]*height:2px/);
+});
+
+test("deck typography follows the host family and weight at nine tenths of its size", async () => {
+  const windowRef = installDom();
+  const harness = installOfficialMenuHarness(windowRef);
+  harness.trigger.setAttribute("data-codex-intelligence-trigger", "");
+  harness.trigger.style.fontFamily = '"Codex Host", sans-serif';
+  harness.trigger.style.fontSize = "16px";
+  harness.trigger.style.fontWeight = "520";
+  await executeEntry();
+
+  const root = windowRef.document.querySelector("[data-codexpp-qmp-root]");
+  let typography = windowRef[API_KEY].getState().typography;
+  assert.equal(typography.source, "model-trigger");
+  assert.match(typography.fontFamily, /Codex Host/);
+  assert.equal(typography.hostFontWeight, 520);
+  assert.equal(typography.hostFontSize, 16);
+  assert.equal(typography.fontSize, 14.4);
+  assert.match(root.style.getPropertyValue("--qmp-host-font-family"), /Codex Host/);
+  assert.equal(root.style.getPropertyValue("--qmp-host-font-weight"), "520");
+  assert.equal(root.style.getPropertyValue("--qmp-font-size"), "14.4px");
+
+  harness.trigger.style.fontSize = "18px";
+  harness.trigger.style.fontWeight = "600";
+  windowRef.dispatchEvent(new windowRef.Event("resize"));
+
+  typography = windowRef[API_KEY].getState().typography;
+  assert.equal(typography.hostFontWeight, 600);
+  assert.equal(typography.fontSize, 16.2);
+  assert.equal(root.style.getPropertyValue("--qmp-host-font-weight"), "600");
+  assert.equal(root.style.getPropertyValue("--qmp-font-size"), "16.2px");
+});
+
+test("Fast activation feedback runs for 620ms and cleans up its presentation state", async () => {
+  const windowRef = installDom();
+  installOfficialMenuHarness(windowRef);
+  await executeEntry();
+  sendModelList(windowRef, "models-1", [officialModel]);
+  windowRef[API_KEY].open();
+  await windowRef[API_KEY].resync();
+
+  const root = windowRef.document.querySelector("[data-codexpp-qmp-root]");
+  const css = windowRef.document.querySelector("#codexpp-qmp-style").textContent;
+  root.querySelector(".qmp-fast").click();
+
+  assert.equal(root.dataset.fastFeedback, "on");
+  assert.match(css, /data-fast-feedback="on"[^}]*\.qmp-fast svg\{animation:qmp-fast-engage 620ms/);
+  await new Promise((resolve) => windowRef.setTimeout(resolve, 680));
+  assert.equal(root.hasAttribute("data-fast-feedback"), false);
+  assert.equal(root.style.getPropertyValue("--qmp-fast-feedback-delay"), "");
+});
+
+test("Fast deactivation feedback runs for 420ms and cleans up its presentation state", async () => {
+  const windowRef = installDom();
+  installOfficialMenuHarness(windowRef, { speedText: "Speed Fast" });
+  await executeEntry();
+  sendModelList(windowRef, "models-1", [officialModel]);
+  windowRef[API_KEY].open();
+  await windowRef[API_KEY].resync();
+
+  const root = windowRef.document.querySelector("[data-codexpp-qmp-root]");
+  const css = windowRef.document.querySelector("#codexpp-qmp-style").textContent;
+  root.querySelector(".qmp-fast").click();
+
+  assert.equal(root.dataset.fastFeedback, "off");
+  assert.match(css, /data-fast-feedback="off"[^}]*\.qmp-fast svg\{animation:qmp-fast-disengage 420ms/);
+  await new Promise((resolve) => windowRef.setTimeout(resolve, 480));
+  assert.equal(root.hasAttribute("data-fast-feedback"), false);
+  assert.equal(root.style.getPropertyValue("--qmp-fast-feedback-delay"), "");
+});
+
+test("pinned model controls use a restrained accent treatment", async () => {
+  const windowRef = installDom();
+  await executeEntry();
+
+  const css = windowRef.document.querySelector("#codexpp-qmp-style").textContent;
+  assert.match(
+    css,
+    /\.qmp-pin\[aria-pressed="true"\]\{color:color-mix\(in srgb,var\(--qmp-accent\) 64%,transparent\);background:color-mix\(in srgb,var\(--qmp-accent\) 6%,transparent\)/,
+  );
+});
+
+test("compact anchored surfaces consume the shared design tokens", async () => {
+  const windowRef = installDom();
+  await executeEntry();
+
+  const css = windowRef.document.querySelector("#codexpp-qmp-style").textContent;
+  assert.match(css, /--qmp-radius-xs:4px;--qmp-radius-sm:6px;--qmp-radius-md:10px/);
+  assert.match(css, /--qmp-shadow-popover:0 8px 24px rgb\(0 0 0 \/ 24%\)/);
+  assert.match(css, /\[data-codexpp-qmp-root\]\{[^}]*border-radius:var\(--qmp-radius-md\)[^}]*box-shadow:var\(--qmp-shadow-popover\)/);
+  assert.match(css, /\[data-codexpp-qmp-preview\],\[data-codexpp-qmp-actions\]\{[^}]*border:1px solid var\(--qmp-border\)[^}]*box-shadow:var\(--qmp-shadow-popover\)/);
+  assert.doesNotMatch(css, /0 18px 48px/);
+});
+
+test("panel width follows the reasoning matrix without exceeding its density contract", async () => {
+  const windowRef = installDom();
+  installOfficialMenuHarness(windowRef, {
+    reasoningItems: ["Low", "Medium", "High", "Extra high", "Max", "Ultra"],
+  });
+  await executeEntry();
+
+  windowRef[API_KEY].open();
+  assert.equal(windowRef.document.querySelector("[data-codexpp-qmp-root]").style.width, "360px");
+
+  sendModelList(windowRef, "models-1", [expandedOfficialModel]);
+  await windowRef[API_KEY].resync();
+
+  assert.equal(windowRef.document.querySelector("[data-codexpp-qmp-root]").style.width, "522px");
+});
+
+test("model name column resizes horizontally and persists after pointer release", async () => {
+  const windowRef = installDom();
+  installOfficialMenuHarness(windowRef, {
+    reasoningItems: ["Low", "Medium", "High", "Extra high", "Max", "Ultra"],
+  });
+  await executeEntry();
+  sendModelList(windowRef, "models-1", [expandedOfficialModel]);
+  windowRef[API_KEY].open();
+  await windowRef[API_KEY].resync();
+
+  let root = windowRef.document.querySelector("[data-codexpp-qmp-root]");
+  let handle = root.querySelector(".qmp-model-resizer");
+  assert.equal(handle.getAttribute("role"), "separator");
+  assert.equal(handle.getAttribute("aria-valuenow"), "112");
+
+  handle.dispatchEvent(new windowRef.PointerEvent("pointerdown", {
+    bubbles: true,
+    button: 0,
+    pointerId: 17,
+    clientX: 112,
+  }));
+  windowRef.dispatchEvent(new windowRef.PointerEvent("pointermove", {
+    bubbles: true,
+    pointerId: 17,
+    clientX: 232,
+  }));
+
+  assert.equal(root.querySelector(".qmp-grid").style.getPropertyValue("--qmp-model-column"), "232px");
+  assert.equal(windowRef.localStorage.getItem("codexpp.quickModelPresets.v1"), null);
+
+  windowRef.dispatchEvent(new windowRef.PointerEvent("pointerup", {
+    bubbles: true,
+    pointerId: 17,
+    clientX: 232,
+  }));
+
+  const stored = JSON.parse(windowRef.localStorage.getItem("codexpp.quickModelPresets.v1"));
+  assert.equal(stored.modelColumnWidth, 232);
+  assert.equal(windowRef[API_KEY].getState().modelColumnWidth, 232);
+  assert.equal(root.style.width, "642px");
+
+  await executeEntry();
+  root = windowRef.document.querySelector("[data-codexpp-qmp-root]");
+  windowRef[API_KEY].open();
+  await windowRef[API_KEY].resync();
+  handle = root.querySelector(".qmp-model-resizer");
+  assert.equal(root.querySelector(".qmp-grid").style.getPropertyValue("--qmp-model-column"), "232px");
+  assert.equal(handle.getAttribute("aria-valuenow"), "232");
 });
 
 test("preset rail uses flat single-target labels and a pinned save divider", async () => {
@@ -1955,10 +2299,11 @@ test("preset rail uses flat single-target labels and a pinned save divider", asy
   assert.equal(windowRef.document.querySelector(".qmp-presets").contains(
     windowRef.document.querySelector(".qmp-add"),
   ), false);
-  assert.match(css, /\.qmp-presets\{[^}]*gap:2px/);
+  assert.match(css, /\.qmp-presets\{[^}]*gap:10px/);
   assert.match(css, /\.qmp-rail\{[^}]*box-sizing:border-box/);
-  assert.match(css, /\.qmp-preset\{[^}]*min-width:36px;[^}]*max-width:112px/);
-  assert.match(css, /\.qmp-preset-apply\{[^}]*background:transparent/);
+  assert.match(css, /\.qmp-preset\{[^}]*min-width:42px;[^}]*max-width:150px/);
+  assert.match(css, /\.qmp-preset\{[^}]*border-radius:var\(--qmp-radius-xs\)/);
+  assert.match(css, /\.qmp-preset-apply\{[^}]*border-radius:var\(--qmp-radius-xs\);[^}]*background:transparent/);
   assert.match(css, /\.qmp-preset-apply::after\{[^}]*height:2px/);
   assert.match(css, /\.qmp-preset\.is-active \.qmp-preset-apply::after/);
   assert.match(css, /\.qmp-add::before\{/);
@@ -1975,5 +2320,7 @@ test("panel colors follow Codex theme tokens instead of the OS color scheme", as
   const css = windowRef.document.querySelector("#codexpp-qmp-style").textContent;
   assert.match(css, /--color-background-elevated-primary-opaque/);
   assert.match(css, /--color-text-foreground/);
+  assert.match(css, /--color-token-description-foreground/);
+  assert.match(css, /--border-default/);
   assert.doesNotMatch(css, /prefers-color-scheme/);
 });
