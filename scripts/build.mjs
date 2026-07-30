@@ -11,6 +11,6 @@ await build({
   minify: false,
   legalComments: "inline",
   banner: {
-    js: "/* Model Deck v0.3.9 - Codex++ userscript */",
+    js: "/* Model Deck v0.3.10 - Codex++ userscript */",
   },
 });

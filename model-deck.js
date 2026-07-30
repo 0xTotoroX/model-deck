@@ -1,8 +1,8 @@
-/* Model Deck v0.3.9 - Codex++ userscript */
+/* Model Deck v0.3.10 - Codex++ userscript */
 (() => {
   // src/index.js
   var API_KEY = "__codexPlusQuickModelPresets";
-  var VERSION = "0.3.9";
+  var VERSION = "0.3.10";
   var STORAGE_KEY = "codexpp.quickModelPresets.v1";
   var PREVIEW_ID = "codexpp-qmp-preset-preview";
   var LOADING_MESSAGE = "\u7B49\u5F85\u5B98\u65B9\u6A21\u578B\u6570\u636E\uFF0C\u8BF7\u901A\u8FC7 Codex++ \u91CD\u542F ChatGPT";
@@ -495,19 +495,20 @@
     return models;
   }
   var requestIds = /* @__PURE__ */ new Set();
-  var originalDispatch = window.dispatchEvent;
-  function wrappedDispatch(event) {
+  function onBridgeRequest(event) {
     try {
       const detail = event?.detail;
       const request = detail?.request;
-      if (event?.type === "codex-message-from-view" && detail?.type === "mcp-request" && request?.method === "model/list" && request?.id != null) {
+      if (detail?.type === "mcp-request" && request?.method === "model/list" && request?.id != null) {
         requestIds.add(String(request.id));
       }
     } catch {
     }
-    return originalDispatch.call(this, event);
   }
-  window.dispatchEvent = wrappedDispatch;
+  window.addEventListener("codex-message-from-view", onBridgeRequest, {
+    capture: true,
+    signal
+  });
   function onBridgeMessage(event) {
     try {
       const data = event?.data;
@@ -2449,8 +2450,6 @@
       if (window.cancelAnimationFrame) window.cancelAnimationFrame(scanFrame);
       else clearLater(scanFrame);
     }
-    if (window.dispatchEvent === wrappedDispatch)
-      window.dispatchEvent = originalDispatch;
     probe?.roots.forEach(
       (menu) => menu.removeAttribute("data-codexpp-qmp-probe-root")
     );

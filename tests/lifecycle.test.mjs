@@ -11,9 +11,42 @@ let execution = 0;
 
 function installDom() {
   dom = new JSDOM("", { url: "https://chatgpt.com/" });
+  dom.window.structuredClone = globalThis.structuredClone;
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
   return dom.window;
+}
+
+function sendModelList(window, id) {
+  window.dispatchEvent(
+    new window.CustomEvent("codex-message-from-view", {
+      detail: {
+        type: "mcp-request",
+        request: { id, method: "model/list", params: {} },
+      },
+    }),
+  );
+  window.dispatchEvent(
+    new window.MessageEvent("message", {
+      data: {
+        type: "mcp-response",
+        message: {
+          id,
+          result: {
+            data: [
+              {
+                model: "gpt-5.6-sol",
+                displayName: "5.6 Sol",
+                supportedReasoningEfforts: [
+                  { reasoningEffort: "high", description: "High" },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    }),
+  );
 }
 
 async function executeEntry() {
@@ -34,8 +67,38 @@ test("first execution exposes the versioned lifecycle API", async () => {
 
   await executeEntry();
 
-  assert.equal(window[API_KEY]?.version, "0.3.9");
+  assert.equal(window[API_KEY]?.version, "0.3.10");
   assert.equal(typeof window[API_KEY]?.destroy, "function");
+});
+
+
+test("execution observes bridge requests without replacing window.dispatchEvent", async () => {
+  const window = installDom();
+  const originalDispatch = window.dispatchEvent;
+
+  await executeEntry();
+  sendModelList(window, "models-1");
+
+  assert.equal(window[API_KEY].getState().capability.status, "ready");
+  assert.equal(window[API_KEY].getState().modelCount, 1);
+  assert.equal(window.dispatchEvent, originalDispatch);
+});
+
+test("destroy aborts bridge request observation before reinjection", async () => {
+  const window = installDom();
+  const originalDispatch = window.dispatchEvent;
+  await executeEntry();
+  const previousApi = window[API_KEY];
+
+  previousApi.destroy();
+  await executeEntry();
+  const currentApi = window[API_KEY];
+  sendModelList(window, "models-2");
+
+  assert.equal(previousApi.getState().capability.status, "loading");
+  assert.equal(currentApi.getState().capability.status, "ready");
+  assert.equal(currentApi.getState().capability.generation, 1);
+  assert.equal(window.dispatchEvent, originalDispatch);
 });
 
 test("reinjection destroys the previous instance and leaves one API", async () => {
