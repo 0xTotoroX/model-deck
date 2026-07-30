@@ -51,7 +51,7 @@ test("build configuration targets the versioned root artifact", async () => {
   const buildScript = await readProjectFile("scripts/build.mjs");
 
   assert.match(buildScript, /outfile: "model-deck\.js"/);
-  assert.match(buildScript, /Model Deck v0\.3\.9/);
+  assert.match(buildScript, /Model Deck v0\.3\.10/);
   assert.doesNotMatch(buildScript, /dist\/quick-model-presets\.js/);
 });
 

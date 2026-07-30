@@ -557,10 +557,11 @@ test("automatically reveals a selected unpinned model", async () => {
   assert.equal(windowRef.document.querySelector('.qmp-cell[data-model="gpt-5.5"]'), null);
 });
 
-test("deduplicates model snapshots and restores the owned dispatch wrapper", async () => {
+test("deduplicates model snapshots without replacing the native dispatcher", async () => {
   const windowRef = installDom();
   const originalDispatch = windowRef.dispatchEvent;
   await executeEntry();
+  assert.equal(windowRef.dispatchEvent, originalDispatch);
 
   sendModelList(windowRef, "models-1", [officialModel]);
   sendModelList(windowRef, "models-2", [officialModel]);

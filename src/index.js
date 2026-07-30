@@ -1,5 +1,5 @@
 const API_KEY = "__codexPlusQuickModelPresets";
-const VERSION = "0.3.9";
+const VERSION = "0.3.10";
 const STORAGE_KEY = "codexpp.quickModelPresets.v1";
 const PREVIEW_ID = "codexpp-qmp-preset-preview";
 const LOADING_MESSAGE = "等待官方模型数据，请通过 Codex++ 重启 ChatGPT";
@@ -538,13 +538,11 @@ function projectModels(records) {
   return models;
 }
 const requestIds = new Set();
-const originalDispatch = window.dispatchEvent;
-function wrappedDispatch(event) {
+function onBridgeRequest(event) {
   try {
     const detail = event?.detail;
     const request = detail?.request;
     if (
-      event?.type === "codex-message-from-view" &&
       detail?.type === "mcp-request" &&
       request?.method === "model/list" &&
       request?.id != null
@@ -552,9 +550,11 @@ function wrappedDispatch(event) {
       requestIds.add(String(request.id));
     }
   } catch {}
-  return originalDispatch.call(this, event);
 }
-window.dispatchEvent = wrappedDispatch;
+window.addEventListener("codex-message-from-view", onBridgeRequest, {
+  capture: true,
+  signal,
+});
 function onBridgeMessage(event) {
   try {
     const data = event?.data;
@@ -2670,8 +2670,6 @@ function destroy() {
     if (window.cancelAnimationFrame) window.cancelAnimationFrame(scanFrame);
     else clearLater(scanFrame);
   }
-  if (window.dispatchEvent === wrappedDispatch)
-    window.dispatchEvent = originalDispatch;
   probe?.roots.forEach((menu) =>
     menu.removeAttribute("data-codexpp-qmp-probe-root"),
   );
